@@ -66,6 +66,15 @@ final class WebSecurityContractTest extends TestCase
         self::assertSame(403, $noSession->getStatusCode());
         self::assertStringContainsString('csrf_missing_session', (string) $noSession->getBody());
 
+        // Active session with completely missing CSRF header & form field also fails closed 403.
+        $noToken = $csrf->process((new ServerRequest('POST', '/submit'))->withAttribute('milpa.session_id', 'sess-explicit'), $ok);
+        self::assertSame(403, $noToken->getStatusCode());
+        self::assertStringContainsString('csrf_token_mismatch', (string) $noToken->getBody());
+
+        // Default key resolver handles requests with no REMOTE_ADDR server param cleanly.
+        $rateNoRemote = new RateLimitMiddleware(new InMemoryRateLimitStore(), $factory, limit: 2, windowSeconds: 60);
+        self::assertSame(200, $rateNoRemote->process(new ServerRequest('GET', '/open'), $ok)->getStatusCode());
+
         // SessionHardening without session attribute emits zero Set-Cookie headers.
         $hardening = new SessionHardeningMiddleware();
         self::assertSame([], $hardening->process(new ServerRequest('GET', '/page'), $ok)->getHeader('Set-Cookie'));
