@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/getmilpa/web-security/compare/v0.1.1...v0.1.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **manifest:** disambiguate capability briefing against overlapping family packages ([#3](https://github.com/getmilpa/web-security/issues/3)) ([fa12445](https://github.com/getmilpa/web-security/commit/fa124451708151ae661332044275a2e2be9e3e97))
+
 ## [0.1.1](https://github.com/getmilpa/web-security/compare/v0.1.0...v0.1.1) (2026-12-15)
 
 
