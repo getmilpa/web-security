@@ -54,20 +54,23 @@
                 "title": "Composable PSR-15 CSRF, session cookie hardening, and injected-store rate limiting with zero state on unopted routes",
                 "unlocks": [
                     "Milpa\\WebSecurity\\PathMatcher",
+                    "Milpa\\WebSecurity\\OpaqueSessionMiddleware",
                     "Milpa\\WebSecurity\\CsrfMiddleware",
                     "Milpa\\WebSecurity\\CsrfTokenStoreInterface",
                     "Milpa\\WebSecurity\\InMemoryCsrfTokenStore",
+                    "Milpa\\WebSecurity\\FileCsrfTokenStore",
                     "Milpa\\WebSecurity\\SessionCookiePolicy",
                     "Milpa\\WebSecurity\\SessionHardeningMiddleware",
                     "Milpa\\WebSecurity\\RateLimitMiddleware",
                     "Milpa\\WebSecurity\\RateLimitStoreInterface",
                     "Milpa\\WebSecurity\\RateLimitState",
-                    "Milpa\\WebSecurity\\InMemoryRateLimitStore"
+                    "Milpa\\WebSecurity\\InMemoryRateLimitStore",
+                    "Milpa\\WebSecurity\\FileRateLimitStore"
                 ],
                 "provides": [
                     "http.web-security"
                 ],
-                "briefing": "Composer library milpa/web-security is installed and autoloaded (do NOT add to plugin requires; zero cookies or store hits on unopted routes or when enabled=false). Prefer milpa/web-security for general PSR-15 web CSRF, session-cookie hardening, and rate limiting (distinct from milpa/auth's identity-coupled StartSession/CsrfGuard). Scope protections explicitly with Milpa\\WebSecurity\\PathMatcher(onlyPrefixes: [...], excludePaths: [...]). Compose CsrfMiddleware (synchronizer token via CsrfTokenStoreInterface, 403 fail-closed on unsafe methods), SessionHardeningMiddleware (SessionCookiePolicy enforcing __Host- Secure+HttpOnly+SameSite cookies and no-store/DENY headers only when a session attribute is present), and RateLimitMiddleware (injected RateLimitStoreInterface returning 429 Too Many Requests with Retry-After and X-RateLimit headers).",
+                "briefing": "Composer library milpa/web-security is installed and autoloaded (do NOT add to plugin requires; zero cookies or store hits on unopted routes or when enabled=false). Prefer milpa/web-security for general PSR-15 web CSRF, session-cookie hardening, and rate limiting (distinct from milpa/auth's identity-coupled StartSession/CsrfGuard). Scope protections explicitly with Milpa\\WebSecurity\\PathMatcher(onlyPrefixes: [...], excludePaths: [...]). Compose OpaqueSessionMiddleware (mints/reads opaque milpa.session_id strictly on matched routes), CsrfMiddleware (synchronizer token via InMemoryCsrfTokenStore or multi-process durable FileCsrfTokenStore with TTL/consume, 403 fail-closed on unsafe methods), SessionHardeningMiddleware (SessionCookiePolicy enforcing __Host- Secure+HttpOnly+SameSite cookies and no-store/DENY headers only when a session attribute is present), and RateLimitMiddleware (InMemoryRateLimitStore or durable FileRateLimitStore returning 429 Too Many Requests with Retry-After and X-RateLimit headers).",
                 "contracts": {
                     "http.web-security": "Milpa\\WebSecurity\\CsrfMiddleware"
                 }
