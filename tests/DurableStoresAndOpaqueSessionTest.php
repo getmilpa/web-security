@@ -40,19 +40,16 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->tempDir . '/*') ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir($this->tempDir);
+        self::removeDir($this->tempDir);
     }
 
-    public function testFileCsrfTokenStorePersistsAcrossInstancesExpiresAndConsumesOnce(): void
+    public function testFileCsrfTokenStorePersistsAcrossInstancesExpiresForgetsAndConsumesOnce(): void
     {
         $now = 1_700_000_000;
         $clock = static function () use (&$now): int {
             return $now;
         };
-        $path = $this->tempDir . '/csrf.json';
+        $path = $this->tempDir . '/nested-csrf/csrf.json';
 
         $writer = new FileCsrfTokenStore($path, ttlSeconds: 60, clock: $clock);
         $token = $writer->rotate('sid-1');
@@ -67,17 +64,58 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
         self::assertFalse($reader->consume('sid-1', $token));
         self::assertNull($reader->get('sid-1'));
 
-        // TTL expiry hides stale tokens.
+        // Forget removes active token explicitly.
+        $writer->set('sid-forget', 'tok-forget');
+        self::assertSame('tok-forget', $reader->get('sid-forget'));
+        $writer->forget('sid-forget');
+        self::assertNull($reader->get('sid-forget'));
+
+        // TTL expiry hides stale tokens and prunes them on subsequent mutation.
         $expiring = $writer->rotate('sid-2');
         self::assertSame($expiring, $reader->get('sid-2'));
         $now += 61;
         self::assertNull($reader->get('sid-2'));
         self::assertFalse($reader->consume('sid-2', $expiring));
+
+        // Default wall clock path also works cleanly.
+        $wallStore = new FileCsrfTokenStore($this->tempDir . '/wall-csrf.json');
+        $wallTok = $wallStore->rotate('wall-sid');
+        self::assertSame($wallTok, $wallStore->get('wall-sid'));
     }
 
-    public function testFileRateLimitStorePersistsAcrossInstancesAndEnforces429(): void
+    public function testFileCsrfTokenStoreGuardsInvalidInputsAndCorruptedJson(): void
     {
-        $path = $this->tempDir . '/ratelimit.json';
+        $caught = 0;
+        try {
+            new FileCsrfTokenStore('   ');
+        } catch (\InvalidArgumentException) {
+            ++$caught;
+        }
+        try {
+            new FileCsrfTokenStore($this->tempDir . '/bad-ttl.json', ttlSeconds: 0);
+        } catch (\InvalidArgumentException) {
+            ++$caught;
+        }
+        try {
+            (new FileCsrfTokenStore($this->tempDir . '/empty-args.json'))->set('', 'tok');
+        } catch (\InvalidArgumentException) {
+            ++$caught;
+        }
+
+        $corrupt = $this->tempDir . '/corrupt-csrf.json';
+        file_put_contents($corrupt, '{invalid-json');
+        try {
+            (new FileCsrfTokenStore($corrupt))->get('sid');
+        } catch (\RuntimeException) {
+            ++$caught;
+        }
+
+        self::assertSame(4, $caught);
+    }
+
+    public function testFileRateLimitStorePersistsAcrossInstancesResetsAndGuardsInvalidInputs(): void
+    {
+        $path = $this->tempDir . '/nested-rl/ratelimit.json';
         $psr17 = new Psr17Factory();
         $now = 1_700_000_100;
         $okHandler = new class ($psr17) implements RequestHandlerInterface {
@@ -104,9 +142,34 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
         self::assertSame(429, $limited->getStatusCode());
         self::assertSame('0', $limited->getHeaderLine('X-RateLimit-Remaining'));
 
-        // Window rolls over cleanly.
+        // Explicit reset clears the bucket immediately.
+        (new FileRateLimitStore($path))->reset('127.0.0.1:/api/webhooks');
+        self::assertSame(200, $m3->process($req, $okHandler)->getStatusCode());
+
+        // Window rolls over cleanly and prunes expired bucket.
         $m4 = new RateLimitMiddleware(new FileRateLimitStore($path), $psr17, limit: 2, windowSeconds: 60, clock: static fn (): int => $now + 61);
         self::assertSame(200, $m4->process($req, $okHandler)->getStatusCode());
+
+        // Guard checks on empty path, invalid window, and corrupted JSON.
+        $caught = 0;
+        try {
+            new FileRateLimitStore('  ');
+        } catch (\InvalidArgumentException) {
+            ++$caught;
+        }
+        try {
+            (new FileRateLimitStore($path))->hit('k', 0, $now);
+        } catch (\InvalidArgumentException) {
+            ++$caught;
+        }
+        $corrupt = $this->tempDir . '/corrupt-rl.json';
+        file_put_contents($corrupt, 'not-json');
+        try {
+            (new FileRateLimitStore($corrupt))->hit('k', 60, $now);
+        } catch (\RuntimeException) {
+            ++$caught;
+        }
+        self::assertSame(3, $caught);
     }
 
     public function testOpaqueSessionMiddlewareComposesWithHardeningAndCsrfWithoutTouchingStatelessRoutes(): void
@@ -161,6 +224,26 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
             return $opaque->process($request, $h2);
         };
 
+        // Disabled middleware passes through untouched.
+        $disabled = new OpaqueSessionMiddleware($policy, $matcher, enabled: false);
+        $disabledRes = $disabled->process(
+            $psr17->createServerRequest('GET', '/forms/reserve'),
+            new class ($psr17) implements RequestHandlerInterface {
+                public function __construct(private readonly Psr17Factory $factory)
+                {
+                }
+
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    $res = $this->factory->createResponse(200);
+                    $res->getBody()->write($request->getAttribute('milpa.session_id') === null ? 'none' : 'present');
+
+                    return $res;
+                }
+            },
+        );
+        self::assertSame('none', (string) $disabledRes->getBody());
+
         // Unopted stateless route emits ZERO Set-Cookie and ZERO CSRF tokens.
         $ping = $dispatch($psr17->createServerRequest('GET', '/api/ping'));
         self::assertSame(200, $ping->getStatusCode());
@@ -188,5 +271,24 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
                 ->withParsedBody(['_csrf' => $csrfToken]),
         );
         self::assertSame(200, $validPost->getStatusCode());
+    }
+
+    private static function removeDir(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            $path = $dir . '/' . $entry;
+            if (is_dir($path)) {
+                self::removeDir($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
     }
 }
