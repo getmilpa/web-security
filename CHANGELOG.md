@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/getmilpa/web-security/compare/v0.1.2...v0.2.0) (2026-12-17)
+
+
+### Features
+
+* add FileCsrfTokenStore, FileRateLimitStore, and OpaqueSessionMiddleware ([#5](https://github.com/getmilpa/web-security/issues/5)) ([805aec3](https://github.com/getmilpa/web-security/commit/805aec353b48e0feccdbf864865e28d83bc35153))
+
 ## [0.1.2](https://github.com/getmilpa/web-security/compare/v0.1.1...v0.1.2) (2026-12-16)
 
 
