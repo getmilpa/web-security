@@ -1,0 +1,192 @@
+<?php
+
+/**
+ * This file is part of milpa/web-security — composable PSR-15 web security middlewares for Milpa apps.
+ *
+ * (c) Rodrigo Vicente - TeamX Agency — https://teamx.agency <hola@teamx.agency>
+ *
+ * @license Apache-2.0
+ *
+ * @link    https://github.com/getmilpa/web-security
+ */
+
+declare(strict_types=1);
+
+namespace Milpa\WebSecurity\Tests;
+
+use Milpa\WebSecurity\CsrfMiddleware;
+use Milpa\WebSecurity\FileCsrfTokenStore;
+use Milpa\WebSecurity\FileRateLimitStore;
+use Milpa\WebSecurity\OpaqueSessionMiddleware;
+use Milpa\WebSecurity\PathMatcher;
+use Milpa\WebSecurity\RateLimitMiddleware;
+use Milpa\WebSecurity\SessionCookiePolicy;
+use Milpa\WebSecurity\SessionHardeningMiddleware;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+final class DurableStoresAndOpaqueSessionTest extends TestCase
+{
+    private string $tempDir;
+
+    protected function setUp(): void
+    {
+        $this->tempDir = sys_get_temp_dir() . '/milpa-websec-' . bin2hex(random_bytes(5));
+        mkdir($this->tempDir, 0o775, true);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->tempDir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($this->tempDir);
+    }
+
+    public function testFileCsrfTokenStorePersistsAcrossInstancesExpiresAndConsumesOnce(): void
+    {
+        $now = 1_700_000_000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $path = $this->tempDir . '/csrf.json';
+
+        $writer = new FileCsrfTokenStore($path, ttlSeconds: 60, clock: $clock);
+        $token = $writer->rotate('sid-1');
+
+        // Separate instance reads persisted token from disk.
+        $reader = new FileCsrfTokenStore($path, ttlSeconds: 60, clock: $clock);
+        self::assertSame($token, $reader->get('sid-1'));
+
+        // Single-use consume succeeds strictly once.
+        self::assertFalse($reader->consume('sid-1', 'wrong-token'));
+        self::assertTrue($reader->consume('sid-1', $token));
+        self::assertFalse($reader->consume('sid-1', $token));
+        self::assertNull($reader->get('sid-1'));
+
+        // TTL expiry hides stale tokens.
+        $expiring = $writer->rotate('sid-2');
+        self::assertSame($expiring, $reader->get('sid-2'));
+        $now += 61;
+        self::assertNull($reader->get('sid-2'));
+        self::assertFalse($reader->consume('sid-2', $expiring));
+    }
+
+    public function testFileRateLimitStorePersistsAcrossInstancesAndEnforces429(): void
+    {
+        $path = $this->tempDir . '/ratelimit.json';
+        $psr17 = new Psr17Factory();
+        $now = 1_700_000_100;
+        $okHandler = new class ($psr17) implements RequestHandlerInterface {
+            public function __construct(private readonly Psr17Factory $factory)
+            {
+            }
+
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->factory->createResponse(200);
+            }
+        };
+
+        $req = $psr17->createServerRequest('POST', '/api/webhooks', ['REMOTE_ADDR' => '127.0.0.1']);
+
+        // Hit 1 and 2 across distinct store instances (simulating separate PHP-FPM workers).
+        $m1 = new RateLimitMiddleware(new FileRateLimitStore($path), $psr17, limit: 2, windowSeconds: 60, clock: static fn (): int => $now);
+        $m2 = new RateLimitMiddleware(new FileRateLimitStore($path), $psr17, limit: 2, windowSeconds: 60, clock: static fn (): int => $now);
+        $m3 = new RateLimitMiddleware(new FileRateLimitStore($path), $psr17, limit: 2, windowSeconds: 60, clock: static fn (): int => $now);
+
+        self::assertSame(200, $m1->process($req, $okHandler)->getStatusCode());
+        self::assertSame(200, $m2->process($req, $okHandler)->getStatusCode());
+        $limited = $m3->process($req, $okHandler);
+        self::assertSame(429, $limited->getStatusCode());
+        self::assertSame('0', $limited->getHeaderLine('X-RateLimit-Remaining'));
+
+        // Window rolls over cleanly.
+        $m4 = new RateLimitMiddleware(new FileRateLimitStore($path), $psr17, limit: 2, windowSeconds: 60, clock: static fn (): int => $now + 61);
+        self::assertSame(200, $m4->process($req, $okHandler)->getStatusCode());
+    }
+
+    public function testOpaqueSessionMiddlewareComposesWithHardeningAndCsrfWithoutTouchingStatelessRoutes(): void
+    {
+        $psr17 = new Psr17Factory();
+        $policy = new SessionCookiePolicy(cookieName: '__Host-milpa_form_sid', httpOnly: true, secure: true, sameSite: 'Lax', path: '/');
+        $matcher = new PathMatcher(onlyPrefixes: ['/forms']);
+        $csrfStore = new FileCsrfTokenStore($this->tempDir . '/csrf-compose.json');
+
+        $opaque = new OpaqueSessionMiddleware($policy, $matcher);
+        $hardening = new SessionHardeningMiddleware($policy, $matcher);
+        $csrf = new CsrfMiddleware($csrfStore, $psr17, matcher: $matcher);
+
+        $dispatch = static function (ServerRequestInterface $request) use ($opaque, $hardening, $csrf, $psr17): ResponseInterface {
+            $tip = new class ($psr17) implements RequestHandlerInterface {
+                public function __construct(private readonly Psr17Factory $factory)
+                {
+                }
+
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    $res = $this->factory->createResponse(200);
+                    $token = $request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE);
+                    $res->getBody()->write(\is_string($token) ? $token : '');
+
+                    return $res;
+                }
+            };
+
+            $h3 = new class ($csrf, $tip) implements RequestHandlerInterface {
+                public function __construct(private readonly CsrfMiddleware $m, private readonly RequestHandlerInterface $next)
+                {
+                }
+
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    return $this->m->process($request, $this->next);
+                }
+            };
+
+            $h2 = new class ($hardening, $h3) implements RequestHandlerInterface {
+                public function __construct(private readonly SessionHardeningMiddleware $m, private readonly RequestHandlerInterface $next)
+                {
+                }
+
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    return $this->m->process($request, $this->next);
+                }
+            };
+
+            return $opaque->process($request, $h2);
+        };
+
+        // Unopted stateless route emits ZERO Set-Cookie and ZERO CSRF tokens.
+        $ping = $dispatch($psr17->createServerRequest('GET', '/api/ping'));
+        self::assertSame(200, $ping->getStatusCode());
+        self::assertSame('', $ping->getHeaderLine('Set-Cookie'));
+        self::assertSame('', (string) $ping->getBody());
+
+        // Matched GET mints opaque session cookie and CSRF token.
+        $formGet = $dispatch($psr17->createServerRequest('GET', '/forms/reserve'));
+        self::assertSame(200, $formGet->getStatusCode());
+        $setCookie = $formGet->getHeaderLine('Set-Cookie');
+        self::assertMatchesRegularExpression('/__Host-milpa_form_sid=([a-f0-9]{32})/', $setCookie);
+        preg_match('/__Host-milpa_form_sid=([a-f0-9]{32})/', $setCookie, $m);
+        $sid = $m[1] ?? '';
+        $csrfToken = (string) $formGet->getBody();
+        self::assertNotSame('', $csrfToken);
+
+        // Matched POST without session cookie fails closed with 403 (never mints on POST).
+        $noCookiePost = $dispatch($psr17->createServerRequest('POST', '/forms/reserve')->withParsedBody(['_csrf' => $csrfToken]));
+        self::assertSame(403, $noCookiePost->getStatusCode());
+
+        // Matched POST with valid cookie + CSRF token passes!
+        $validPost = $dispatch(
+            $psr17->createServerRequest('POST', '/forms/reserve')
+                ->withCookieParams(['__Host-milpa_form_sid' => $sid])
+                ->withParsedBody(['_csrf' => $csrfToken]),
+        );
+        self::assertSame(200, $validPost->getStatusCode());
+    }
+}
