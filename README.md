@@ -49,7 +49,7 @@ $rateLimit = new RateLimitMiddleware(new InMemoryRateLimitStore(), $responseFact
 
 Stateless endpoints outside `$webRoutes` pass through with **`0` `Set-Cookie` headers**, **`0` CSRF tokens**, and **`0` rate-limit store writes**.
 
-An entry covers its path and everything below it: `/account` covers `/account/settings` and not `/accounts`. A slash at either end of a prefix makes no difference. Entries are literal text: for a route such as `/units/{unit}/book`, write the part before the parameter, `/units`.
+An entry is the path a route declares, and covers everything below it: `/account` covers `/account/settings` and not `/accounts`. A slash at either end makes no difference, and a whole segment written `{name}` stands for any one segment: `/units/{unit}/book` covers `/units/7/book` and leaves `/units` and `/units/health` alone. An exclusion begins with a slash; `/` excludes the root alone.
 
 ## Public API
 

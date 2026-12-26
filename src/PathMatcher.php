@@ -18,8 +18,12 @@ namespace Milpa\WebSecurity;
  * Explicit route path selector so security middlewares apply strictly to opted-in surfaces
  * while stateless routes (such as `/ping`) stay untouched with zero cookies or state.
  *
- * The slashes at the ends of a path do not make another path, as in a router: `/account` and `/account/` are one entry.
- * Entries are literal text, with no `{parameters}`.
+ * An entry is the path a route declares, read as milpa/http's router reads it. The slashes at the ends do not make another
+ * path: `/account` and `/account/` are one entry. A whole segment written `{name}` stands for any one segment, so
+ * `/units/{unit}/book` covers `/units/7/book` and leaves `/units` and `/units/health` alone; every other segment is
+ * literal text.
+ *
+ * What a router serves with an empty segment, a prefix covers and an exclusion leaves covered.
  */
 final readonly class PathMatcher
 {
@@ -39,9 +43,10 @@ final readonly class PathMatcher
      */
     public function matches(string $path): bool
     {
+        $asked = explode('/', trim($path, '/'));
         foreach ($this->excludePaths as $entry) {
-            $excluded = rtrim($entry, '/');
-            if ($excluded === '' ? $entry !== '' && $path === '/' : str_starts_with($path . '/', $excluded . '/')) {
+            $excluded = trim($entry, '/');
+            if (str_starts_with($entry, '/') && ($excluded === '' ? $asked === [''] : self::covers($excluded, $asked, false))) {
                 return false;
             }
         }
@@ -50,14 +55,31 @@ final readonly class PathMatcher
             return true;
         }
 
-        $asked = trim($path, '/') . '/';
         foreach ($this->onlyPrefixes as $entry) {
             $prefix = trim($entry, '/');
-            if ($prefix === '' || str_starts_with($asked, $prefix . '/')) {
+            if ($prefix === '' || self::covers($prefix, $asked, true)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a path begins with the segments of an entry.
+     *
+     * @param list<string> $asked
+     */
+    private static function covers(string $entry, array $asked, bool $orEmpty): bool
+    {
+        foreach (explode('/', $entry) as $at => $segment) {
+            $given = $asked[$at] ?? null;
+            $any = ($orEmpty || $given !== '') && preg_match('/^\{\w+\}$/', $segment) === 1;
+            if ($given === null || ($given !== $segment && !$any)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
