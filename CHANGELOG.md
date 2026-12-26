@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/getmilpa/web-security/compare/v0.2.1...v0.2.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **matcher:** normalize edge slashes and match route placeholders in PathMatcher ([#13](https://github.com/getmilpa/web-security/issues/13)) ([a88a02a](https://github.com/getmilpa/web-security/commit/a88a02a99154948a6be32741bff687660c0483da))
+
 ## [0.2.1](https://github.com/getmilpa/web-security/compare/v0.2.0...v0.2.1) (2026-12-19)
 
 ### Bug Fixes
