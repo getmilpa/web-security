@@ -9,7 +9,7 @@ description: Compose PSR-15 CSRF protection, hardened session cookies, and injec
 
 ## Core Pattern
 
-1. Define an explicit `Milpa\WebSecurity\PathMatcher(onlyPrefixes: ['/<prefix>'], excludePaths: ['/<stateless>'])`.
+1. Define an explicit `Milpa\WebSecurity\PathMatcher(onlyPrefixes: ['/<prefix>'], excludePaths: ['/<stateless>'])`. Entries are literal text and cover what is below them; for a route with a `{parameter}`, write the part before it.
 2. Attach `CsrfMiddleware` (with a `CsrfTokenStoreInterface`), `SessionHardeningMiddleware` (with `SessionCookiePolicy`), and `RateLimitMiddleware` (with a `RateLimitStoreInterface`).
 3. On safe requests to opted-in stateful routes, render `$request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE)` into HTML forms or send it via `X-CSRF-Token`.
 

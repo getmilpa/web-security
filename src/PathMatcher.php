@@ -17,12 +17,16 @@ namespace Milpa\WebSecurity;
 /**
  * Explicit route path selector so security middlewares apply strictly to opted-in surfaces
  * while stateless routes (such as `/ping`) stay untouched with zero cookies or state.
+ *
+ * The slashes at the ends of a path do not make another path, as in a router: `/account` and `/account/` are one entry.
+ * Entries are literal text, with no `{parameters}`.
  */
 final readonly class PathMatcher
 {
     /**
-     * @param list<string> $onlyPrefixes when non-empty, only paths starting with one of these prefixes match
-     * @param list<string> $excludePaths exact paths or prefixes explicitly bypassed even when matching `$onlyPrefixes`
+     * @param list<string> $onlyPrefixes when non-empty, only these paths and the ones below them match; the root holds every path
+     * @param list<string> $excludePaths paths bypassed with the ones below them even when matching `$onlyPrefixes`; the root
+     *                                   excludes itself alone, and an empty entry or one with no first slash excludes nothing
      */
     public function __construct(
         public array $onlyPrefixes = [],
@@ -35,8 +39,9 @@ final readonly class PathMatcher
      */
     public function matches(string $path): bool
     {
-        foreach ($this->excludePaths as $excluded) {
-            if ($path === $excluded || ($excluded !== '/' && str_starts_with($path, rtrim($excluded, '/') . '/'))) {
+        foreach ($this->excludePaths as $entry) {
+            $excluded = rtrim($entry, '/');
+            if ($excluded === '' ? $entry !== '' && $path === '/' : str_starts_with($path . '/', $excluded . '/')) {
                 return false;
             }
         }
@@ -45,8 +50,10 @@ final readonly class PathMatcher
             return true;
         }
 
-        foreach ($this->onlyPrefixes as $prefix) {
-            if ($prefix === '/' || $path === $prefix || str_starts_with($path, rtrim($prefix, '/') . '/')) {
+        $asked = trim($path, '/') . '/';
+        foreach ($this->onlyPrefixes as $entry) {
+            $prefix = trim($entry, '/');
+            if ($prefix === '' || str_starts_with($asked, $prefix . '/')) {
                 return true;
             }
         }
