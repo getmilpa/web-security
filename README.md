@@ -51,6 +51,35 @@ Stateless endpoints outside `$webRoutes` pass through with **`0` `Set-Cookie` he
 
 An entry is the path a route declares, and covers everything below it: `/account` covers `/account/settings` and not `/accounts`. A slash at either end makes no difference, and a whole segment written `{name}` stands for any one segment: `/units/{unit}/book` covers `/units/7/book` and leaves `/units` and `/units/health` alone. An exclusion begins with a slash; `/` excludes the root alone.
 
+### Whose requests share a limit
+
+`RateLimitMiddleware` counts by client address. All the paths it covers share one count, so walking `/items/1`, `/items/2` and `/items/3` spends the same budget, and the store holds one bucket per address.
+
+The address is `REMOTE_ADDR`. `X-Forwarded-For` and `Forwarded` are ignored, because the client can write them. Behind a proxy, `REMOTE_ADDR` is the proxy itself and every visitor shares one count: have the web server restore the real address, or pass a `keyResolver` that trusts only your proxy.
+
+For a stricter limit on a prefix such as `/login`, add a second limiter with its own `PathMatcher` **and its own store**. A store counts by key alone, so two limiters that share one add up each other's requests.
+
+```php
+use Milpa\WebSecurity\FileRateLimitStore;
+
+$site = new RateLimitMiddleware(new FileRateLimitStore($dir . '/site.json'), $responseFactory, limit: 300, windowSeconds: 60);
+$login = new RateLimitMiddleware(
+    new FileRateLimitStore($dir . '/login.json'),
+    $responseFactory,
+    limit: 5,
+    windowSeconds: 60,
+    matcher: new PathMatcher(onlyPrefixes: ['/login']),
+);
+```
+
+| `keyResolver:` | Who shares a count |
+| --- | --- |
+| omitted, or `RateLimitMiddleware::byIp()` | Every path of one address |
+| `RateLimitMiddleware::byIpAndPath()` | One address on one exact path. A client that changes the URL never reaches the limit, so use it only over a fixed set of paths |
+| Your own `callable(ServerRequestInterface): string` | Whatever the string names |
+
+Up to 0.2.2, the default was one count per address **and path**. Raise `limit` if it was sized for a single page, or pass `byIpAndPath()` to keep the earlier behavior.
+
 ## Public API
 
 | Class or Interface | Role |
@@ -60,7 +89,7 @@ An entry is the path a route declares, and covers everything below it: `/account
 | `Milpa\WebSecurity\CsrfTokenStoreInterface` | Server-side CSRF token storage contract (`InMemoryCsrfTokenStore` built in) |
 | `Milpa\WebSecurity\SessionCookiePolicy` | Immutable cookie spec enforcing `__Host-`, `Secure`, `HttpOnly`, and `SameSite` |
 | `Milpa\WebSecurity\SessionHardeningMiddleware` | Emits hardened `Set-Cookie` and cache/frame headers on opted-in stateful routes |
-| `Milpa\WebSecurity\RateLimitMiddleware` | Injected-store PSR-15 rate limiter (`429` with `Retry-After` and `X-RateLimit-*`) |
+| `Milpa\WebSecurity\RateLimitMiddleware` | Injected-store PSR-15 rate limiter, by client address unless told otherwise (`429` with `Retry-After` and `X-RateLimit-*`) |
 | `Milpa\WebSecurity\RateLimitStoreInterface` | Counter backend port (`InMemoryRateLimitStore` and `RateLimitState` built in) |
 
 ## License

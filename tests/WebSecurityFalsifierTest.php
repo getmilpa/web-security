@@ -35,7 +35,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  *
  * Proves:
  * 1. Missing or forged CSRF tokens on opted-in `POST` routes fail closed with `403`; valid token passes `200`.
- * 2. Exceeding rate limit fails closed with `429` + `Retry-After`; resets cleanly once window elapses.
+ * 2. One client's requests share one count across paths; exceeding it fails closed with `429` + `Retry-After`,
+ *    and the count resets once the window elapses.
  * 3. Opted-in stateful routes emit hardened `__Host-` `Set-Cookie` (`Secure; HttpOnly; SameSite=Lax`) and
  *    `Cache-Control: no-store, private` + `X-Frame-Options: DENY`.
  * 4. Unopted routes (`/ping`) passing through the EXACT same middleware pipeline gain ZERO cookies,
@@ -56,7 +57,7 @@ final class WebSecurityFalsifierTest extends TestCase
         $matcher = new PathMatcher(onlyPrefixes: ['/account', '/auth'], excludePaths: ['/ping', '/account/public']);
 
         $pipeline = [
-            new RateLimitMiddleware($rateStore, $factory, limit: 2, windowSeconds: 60, matcher: $matcher, clock: $clock),
+            new RateLimitMiddleware($rateStore, $factory, limit: 3, windowSeconds: 60, matcher: $matcher, clock: $clock),
             new CsrfMiddleware($csrfStore, $factory, matcher: $matcher),
             new SessionHardeningMiddleware(new SessionCookiePolicy(maxAge: 3600), matcher: $matcher),
         ];
@@ -109,6 +110,7 @@ final class WebSecurityFalsifierTest extends TestCase
         self::assertSame('Cookie', $getAccount->getHeaderLine('Vary'));
         self::assertSame('nosniff', $getAccount->getHeaderLine('X-Content-Type-Options'));
         self::assertSame('DENY', $getAccount->getHeaderLine('X-Frame-Options'));
+        self::assertSame('2', $getAccount->getHeaderLine('X-RateLimit-Remaining'));
 
         // 3. POST /account/update with missing/forged CSRF token fails closed with 403.
         $forged = $this->dispatch(
@@ -119,8 +121,9 @@ final class WebSecurityFalsifierTest extends TestCase
         );
         self::assertSame(403, $forged->getStatusCode());
         self::assertStringContainsString('csrf_token_mismatch', (string) $forged->getBody());
+        self::assertSame('1', $forged->getHeaderLine('X-RateLimit-Remaining'));
 
-        // 4. POST /account/update with valid token succeeds (hit #2 of 2 for this bucket).
+        // 4. POST /account/update with valid token succeeds (hit #3 of 3 for this client, across two paths).
         $validPost = $this->dispatch(
             $pipeline,
             $terminal,
@@ -129,10 +132,10 @@ final class WebSecurityFalsifierTest extends TestCase
                 ->withParsedBody(['_csrf' => $getBody['csrf']]),
         );
         self::assertSame(200, $validPost->getStatusCode());
-        self::assertSame('2', $validPost->getHeaderLine('X-RateLimit-Limit'));
+        self::assertSame('3', $validPost->getHeaderLine('X-RateLimit-Limit'));
         self::assertSame('0', $validPost->getHeaderLine('X-RateLimit-Remaining'));
 
-        // 5. Third POST /account/update inside same 60s window fails closed with 429 Too Many Requests.
+        // 5. A fourth request inside the same 60s window fails closed with 429 Too Many Requests.
         $throttled = $this->dispatch(
             $pipeline,
             $terminal,
@@ -153,7 +156,7 @@ final class WebSecurityFalsifierTest extends TestCase
                 ->withAttribute('milpa.session_id', 'sess-alpha'),
         );
         self::assertSame(200, $recovered->getStatusCode());
-        self::assertSame('1', $recovered->getHeaderLine('X-RateLimit-Remaining'));
+        self::assertSame('2', $recovered->getHeaderLine('X-RateLimit-Remaining'));
     }
 
     /**

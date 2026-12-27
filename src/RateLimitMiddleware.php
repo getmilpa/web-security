@@ -25,17 +25,20 @@ use Psr\Http\Server\RequestHandlerInterface;
  *
  * Fails closed with `429 Too Many Requests` (`Retry-After`, `X-RateLimit-*`) once a caller exceeds `$limit`
  * hits inside `$windowSeconds`, and never touches the store for disabled or unopted paths.
+ *
+ * The count belongs to the client address by default, so walking different URLs spends one budget and
+ * leaves one bucket in the store. A store counts by key alone: give each limiter its own store.
  */
 final readonly class RateLimitMiddleware implements MiddlewareInterface
 {
-    /** @var (\Closure(ServerRequestInterface): string)|null */
-    private ?\Closure $keyResolver;
+    /** @var \Closure(ServerRequestInterface): string */
+    private \Closure $keyResolver;
 
     /** @var (\Closure(): int)|null */
     private ?\Closure $clock;
 
     /**
-     * @param (callable(ServerRequestInterface): string)|null $keyResolver derives the bucket key (defaults to client IP + path)
+     * @param (callable(ServerRequestInterface): string)|null $keyResolver derives the bucket key (defaults to {@see self::byIp()})
      * @param (callable(): int)|null                          $clock       optional deterministic clock returning UTC epoch seconds
      */
     public function __construct(
@@ -54,7 +57,7 @@ final readonly class RateLimitMiddleware implements MiddlewareInterface
         if ($windowSeconds < 1) {
             throw new \InvalidArgumentException('Rate limit windowSeconds must be >= 1.');
         }
-        $this->keyResolver = $keyResolver === null ? null : \Closure::fromCallable($keyResolver);
+        $this->keyResolver = $keyResolver === null ? self::byIp() : \Closure::fromCallable($keyResolver);
         $this->clock = $clock === null ? null : \Closure::fromCallable($clock);
     }
 
@@ -67,17 +70,12 @@ final readonly class RateLimitMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        $path = $request->getUri()->getPath();
-        if ($this->matcher !== null && !$this->matcher->matches($path)) {
+        if ($this->matcher !== null && !$this->matcher->matches($request->getUri()->getPath())) {
             return $handler->handle($request);
         }
 
         $now = $this->clock !== null ? ($this->clock)() : time();
-        $key = $this->keyResolver !== null
-            ? ($this->keyResolver)($request)
-            : $this->defaultKey($request, $path);
-
-        $state = $this->store->hit($key, $this->windowSeconds, $now);
+        $state = $this->store->hit(($this->keyResolver)($request), $this->windowSeconds, $now);
         $remaining = max(0, $this->limit - $state->count);
 
         if ($state->count > $this->limit) {
@@ -104,15 +102,32 @@ final readonly class RateLimitMiddleware implements MiddlewareInterface
     }
 
     /**
-     * Derives a default bucket key from `REMOTE_ADDR` and request path without trusting spoofable forwarded headers.
+     * One count per client address, shared by every path the limiter covers. This is the default.
+     *
+     * Reads `REMOTE_ADDR` alone, because the client writes `X-Forwarded-For` and `Forwarded`. Behind a proxy,
+     * resolve the real address before this layer or pass a resolver that trusts only that proxy.
+     *
+     * @return \Closure(ServerRequestInterface): string
      */
-    private function defaultKey(ServerRequestInterface $request, string $path): string
+    public static function byIp(): \Closure
     {
-        $server = $request->getServerParams();
-        $ip = \is_string($server['REMOTE_ADDR'] ?? null) && $server['REMOTE_ADDR'] !== ''
-            ? $server['REMOTE_ADDR']
-            : 'unknown';
+        return static function (ServerRequestInterface $request): string {
+            $address = $request->getServerParams()['REMOTE_ADDR'] ?? null;
 
-        return $ip . ':' . $path;
+            return \is_string($address) && $address !== '' ? $address : 'unknown';
+        };
+    }
+
+    /**
+     * One count per client address and exact path. The client chooses the path, so walking different URLs
+     * never reaches the limit and adds a bucket for each one. Use it only over a fixed set of paths.
+     *
+     * @return \Closure(ServerRequestInterface): string
+     */
+    public static function byIpAndPath(): \Closure
+    {
+        $byIp = self::byIp();
+
+        return static fn (ServerRequestInterface $request): string => $byIp($request) . ':' . $request->getUri()->getPath();
     }
 }

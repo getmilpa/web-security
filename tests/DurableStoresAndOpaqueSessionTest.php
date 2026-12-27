@@ -143,7 +143,7 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
         self::assertSame('0', $limited->getHeaderLine('X-RateLimit-Remaining'));
 
         // Explicit reset clears the bucket immediately.
-        (new FileRateLimitStore($path))->reset('127.0.0.1:/api/webhooks');
+        (new FileRateLimitStore($path))->reset('127.0.0.1');
         self::assertSame(200, $m3->process($req, $okHandler)->getStatusCode());
 
         // Window rolls over cleanly and prunes expired bucket.
