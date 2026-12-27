@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/getmilpa/web-security/compare/v0.3.0...v0.4.0) (2026-12-27)
+
+
+### Features
+
+* **headers:** add SecurityHeadersMiddleware and commutative strict CSP composition ([#18](https://github.com/getmilpa/web-security/issues/18)) ([e554d11](https://github.com/getmilpa/web-security/commit/e554d11214a0a8fb767875c824f73b2960a24c17))
+
 ## [0.3.0](https://github.com/getmilpa/web-security/compare/v0.2.2...v0.3.0) (2026-12-27)
 
 
