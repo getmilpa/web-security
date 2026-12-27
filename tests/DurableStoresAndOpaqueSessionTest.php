@@ -17,12 +17,14 @@ namespace Milpa\WebSecurity\Tests;
 use Milpa\WebSecurity\CsrfMiddleware;
 use Milpa\WebSecurity\FileCsrfTokenStore;
 use Milpa\WebSecurity\FileRateLimitStore;
+use Milpa\WebSecurity\InMemoryCsrfTokenStore;
 use Milpa\WebSecurity\OpaqueSessionMiddleware;
 use Milpa\WebSecurity\PathMatcher;
 use Milpa\WebSecurity\RateLimitMiddleware;
 use Milpa\WebSecurity\SessionCookiePolicy;
 use Milpa\WebSecurity\SessionHardeningMiddleware;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -81,6 +83,90 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
         $wallStore = new FileCsrfTokenStore($this->tempDir . '/wall-csrf.json');
         $wallTok = $wallStore->rotate('wall-sid');
         self::assertSame($wallTok, $wallStore->get('wall-sid'));
+    }
+
+    #[TestWith(['sid-42'])]
+    #[TestWith(['42'])]
+    #[TestWith(['0'])]
+    #[TestWith(['-7'])]
+    #[TestWith(['007'])]
+    public function testASessionKeyBehavesTheSameInTheFileAsInMemory(string $sessionId): void
+    {
+        $memory = new InMemoryCsrfTokenStore();
+        self::assertSame($memory->get($sessionId), $this->csrf()->get($sessionId));
+        foreach (['first', 'second'] as $token) {
+            $memory->set($sessionId, $token);
+            $this->csrf()->set($sessionId, $token);
+            self::assertSame($memory->get($sessionId), $this->csrf()->get($sessionId));
+        }
+        self::assertSame($this->csrf()->rotate($sessionId), $this->csrf()->get($sessionId));
+    }
+
+    #[TestWith(['42'])]
+    #[TestWith(['0'])]
+    #[TestWith(['-7'])]
+    #[TestWith(['007'])]
+    public function testATokenUnderANumericSessionIsConsumedOnceAndForgottenAlone(string $sessionId): void
+    {
+        $this->csrf()->set('1', 'neighbour');
+        $this->csrf()->set($sessionId, 'token');
+        self::assertFalse($this->csrf()->consume($sessionId, 'wrong'));
+        self::assertTrue($this->csrf()->consume($sessionId, 'token'));
+        self::assertFalse($this->csrf()->consume($sessionId, 'token'));
+
+        $this->csrf()->set($sessionId, 'again');
+        $this->csrf()->forget($sessionId);
+        self::assertNull($this->csrf()->get($sessionId));
+        self::assertSame('neighbour', $this->csrf()->get('1'));
+    }
+
+    public function testNumericSessionsStillExpire(): void
+    {
+        $at = fn (int $now): FileCsrfTokenStore => new FileCsrfTokenStore($this->tempDir . '/csrf.json', 60, static fn (): int => $now);
+        $at(1_000)->set('42', 'token');
+
+        self::assertSame('token', $at(1_059)->get('42'));
+        self::assertNull($at(1_060)->get('42'));
+        $at(1_060)->set('7', 'later');
+        self::assertStringNotContainsString('"42"', (string) file_get_contents($this->tempDir . '/csrf.json'));
+    }
+
+    public function testSessionsZeroAndOneAloneStayAnObjectAndAnEarlierListIsStillRead(): void
+    {
+        $file = $this->tempDir . '/csrf.json';
+        file_put_contents($file, json_encode([['token' => 'kept', 'expires_at' => null]], \JSON_THROW_ON_ERROR));
+        self::assertSame('kept', $this->csrf()->get('0'));
+
+        $this->csrf()->set('1', 'next');
+        self::assertStringStartsWith('{', (string) file_get_contents($file));
+        self::assertSame(['kept', 'next'], [$this->csrf()->get('0'), $this->csrf()->get('1')]);
+    }
+
+    public function testAFormOfANumericSessionIsAcceptedByTheNextProcess(): void
+    {
+        $psr17 = new Psr17Factory();
+        $terminal = new class ($psr17) implements RequestHandlerInterface {
+            public function __construct(private readonly Psr17Factory $factory)
+            {
+            }
+
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                $token = $request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE);
+
+                return $this->factory->createResponse(200)->withHeader('Token', \is_string($token) ? $token : '');
+            }
+        };
+        $send = fn (string $method, string $token = ''): ResponseInterface => (new CsrfMiddleware($this->csrf(), $psr17))->process(
+            $psr17->createServerRequest($method, '/form')->withAttribute('milpa.session_id', '42')->withHeader('X-CSRF-Token', $token),
+            $terminal,
+        );
+
+        $token = $send('GET')->getHeaderLine('Token');
+        self::assertNotSame('', $token);
+        self::assertSame($token, $send('GET')->getHeaderLine('Token'));
+        self::assertSame(200, $send('POST', $token)->getStatusCode());
+        self::assertSame(403, $send('POST', 'forged')->getStatusCode());
     }
 
     public function testFileCsrfTokenStoreGuardsInvalidInputsAndCorruptedJson(): void
@@ -290,5 +376,11 @@ final class DurableStoresAndOpaqueSessionTest extends TestCase
             }
         }
         @rmdir($dir);
+    }
+
+    /** A new instance on the same file, as another process would open it. */
+    private function csrf(): FileCsrfTokenStore
+    {
+        return new FileCsrfTokenStore($this->tempDir . '/csrf.json');
     }
 }
