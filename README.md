@@ -51,6 +51,16 @@ Stateless endpoints outside `$webRoutes` pass through with **`0` `Set-Cookie` he
 
 An entry is the path a route declares, and covers everything below it: `/account` covers `/account/settings` and not `/accounts`. A slash at either end makes no difference, and a whole segment written `{name}` stands for any one segment: `/units/{unit}/book` covers `/units/7/book` and leaves `/units` and `/units/health` alone. An exclusion begins with a slash; `/` excludes the root alone.
 
+### A form served on your own machine
+
+A session cookie carries `Secure`, and curl and some browsers drop it when it arrives over plain `http`: the form is served, and its `POST` answers `403 csrf_missing_session`. A policy can leave `Secure` out for this machine alone:
+
+```php
+new SessionCookiePolicy(cookieName: 'my_form', allowInsecureLoopback: true);
+```
+
+That reaches `http://localhost`, `http://127.0.0.1` and `http://[::1]`, on any port. Over `https`, and on every other host, the cookie keeps `Secure`. It is off by default, and a `__Host-` name, a `__Secure-` name or `SameSite=None` refuses it, because those cookies are never valid without `Secure`. Behind a proxy that serves `https`, pass on the host that was asked for: one that rewrites it to `127.0.0.1` makes every request look local.
+
 ### Whose requests share a limit
 
 `RateLimitMiddleware` counts by client address. All the paths it covers share one count, so walking `/items/1`, `/items/2` and `/items/3` spends the same budget, and the store holds one bucket per address.
@@ -87,7 +97,7 @@ Up to 0.2.2, the default was one count per address **and path**. Raise `limit` i
 | `Milpa\WebSecurity\PathMatcher` | Explicit prefix and exclusion matcher keeping unopted routes stateless |
 | `Milpa\WebSecurity\CsrfMiddleware` | Synchronizer-token PSR-15 CSRF middleware (`403` fail-closed on unsafe methods) |
 | `Milpa\WebSecurity\CsrfTokenStoreInterface` | Server-side CSRF token storage contract (`InMemoryCsrfTokenStore` built in) |
-| `Milpa\WebSecurity\SessionCookiePolicy` | Immutable cookie spec enforcing `__Host-`, `Secure`, `HttpOnly`, and `SameSite` |
+| `Milpa\WebSecurity\SessionCookiePolicy` | Immutable cookie spec enforcing `__Host-`, `Secure`, `HttpOnly`, and `SameSite`, with an opt-in for plain `http` on this machine |
 | `Milpa\WebSecurity\SessionHardeningMiddleware` | Emits hardened `Set-Cookie` and cache/frame headers on opted-in stateful routes |
 | `Milpa\WebSecurity\RateLimitMiddleware` | Injected-store PSR-15 rate limiter, by client address unless told otherwise (`429` with `Retry-After` and `X-RateLimit-*`) |
 | `Milpa\WebSecurity\RateLimitStoreInterface` | Counter backend port (`InMemoryRateLimitStore` and `RateLimitState` built in) |

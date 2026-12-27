@@ -53,7 +53,7 @@ final readonly class SessionHardeningMiddleware implements MiddlewareInterface
         }
 
         return $response
-            ->withAddedHeader('Set-Cookie', $this->policy->formatSetCookie(trim($sessionId)))
+            ->withAddedHeader('Set-Cookie', $this->policy->formatSetCookieForRequest(trim($sessionId), $request))
             ->withHeader('Cache-Control', 'no-store, private')
             ->withHeader('Vary', 'Cookie')
             ->withHeader('X-Content-Type-Options', 'nosniff')
