@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/getmilpa/web-security/compare/v0.2.2...v0.3.0) (2026-12-27)
+
+
+### Features
+
+* **rate-limit:** count by client IP by default and preserve numeric keys in file stores ([#15](https://github.com/getmilpa/web-security/issues/15)) ([3252964](https://github.com/getmilpa/web-security/commit/32529641b2049f82d9c14b77c43ac933f3ef0afd))
+
 ## [0.2.2](https://github.com/getmilpa/web-security/compare/v0.2.1...v0.2.2) (2026-12-26)
 
 
