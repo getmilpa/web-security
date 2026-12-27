@@ -75,7 +75,7 @@ final readonly class FileRateLimitStore implements RateLimitStoreInterface
     }
 
     /**
-     * @param callable(array<string, array{count: int, reset_at: int}>): array{0: array<string, array{count: int, reset_at: int}>, 1: mixed} $fn
+     * @param callable(array<array-key, array{count: int, reset_at: int}>): array{0: array<array-key, array{count: int, reset_at: int}>, 1: mixed} $fn
      */
     private function mutate(callable $fn): mixed
     {
@@ -93,7 +93,8 @@ final readonly class FileRateLimitStore implements RateLimitStoreInterface
             $buckets = $this->readBuckets();
             [$next, $result] = $fn($buckets);
             $tmp = $this->path . '.tmp.' . bin2hex(random_bytes(4));
-            $encoded = json_encode($next, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
+            // Without the cast, keys 0, 1, 2… would be written as a list instead of a map.
+            $encoded = json_encode((object) $next, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
             file_put_contents($tmp, $encoded . "\n", \LOCK_EX);
             rename($tmp, $this->path);
 
@@ -105,7 +106,9 @@ final readonly class FileRateLimitStore implements RateLimitStoreInterface
     }
 
     /**
-     * @return array<string, array{count: int, reset_at: int}>
+     * PHP turns a key such as `"42"` into an integer, so a bucket is read back under either type.
+     *
+     * @return array<array-key, array{count: int, reset_at: int}>
      */
     private function readBuckets(): array
     {
@@ -119,7 +122,7 @@ final readonly class FileRateLimitStore implements RateLimitStoreInterface
 
         $buckets = [];
         foreach ($decoded as $bucketKey => $entry) {
-            if (\is_string($bucketKey) && \is_array($entry)
+            if (\is_array($entry)
                 && \is_int($entry['count'] ?? null) && \is_int($entry['reset_at'] ?? null)) {
                 $buckets[$bucketKey] = [
                     'count' => $entry['count'],

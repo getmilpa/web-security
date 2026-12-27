@@ -138,7 +138,7 @@ final readonly class FileCsrfTokenStore implements CsrfTokenStoreInterface
     }
 
     /**
-     * @param callable(array<string, array{token: string, expires_at: ?int}>): array{0: array<string, array{token: string, expires_at: ?int}>, 1: mixed} $fn
+     * @param callable(array<array-key, array{token: string, expires_at: ?int}>): array{0: array<array-key, array{token: string, expires_at: ?int}>, 1: mixed} $fn
      */
     private function mutate(callable $fn): mixed
     {
@@ -156,7 +156,8 @@ final readonly class FileCsrfTokenStore implements CsrfTokenStoreInterface
             $records = $this->readRecords();
             [$next, $result] = $fn($records);
             $tmp = $this->path . '.tmp.' . bin2hex(random_bytes(4));
-            $encoded = json_encode($next, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
+            // Without the cast, sessions 0, 1, 2… would be written as a list instead of a map.
+            $encoded = json_encode((object) $next, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
             file_put_contents($tmp, $encoded . "\n", \LOCK_EX);
             rename($tmp, $this->path);
 
@@ -168,7 +169,9 @@ final readonly class FileCsrfTokenStore implements CsrfTokenStoreInterface
     }
 
     /**
-     * @return array<string, array{token: string, expires_at: ?int}>
+     * PHP turns a session id such as `"42"` into an integer key, so a record is read back under either type.
+     *
+     * @return array<array-key, array{token: string, expires_at: ?int}>
      */
     private function readRecords(): array
     {
@@ -182,7 +185,7 @@ final readonly class FileCsrfTokenStore implements CsrfTokenStoreInterface
 
         $records = [];
         foreach ($decoded as $sid => $entry) {
-            if (\is_string($sid) && \is_array($entry) && \is_string($entry['token'] ?? null)) {
+            if (\is_array($entry) && \is_string($entry['token'] ?? null)) {
                 $exp = $entry['expires_at'] ?? null;
                 $records[$sid] = [
                     'token' => $entry['token'],
@@ -195,9 +198,9 @@ final readonly class FileCsrfTokenStore implements CsrfTokenStoreInterface
     }
 
     /**
-     * @param array<string, array{token: string, expires_at: ?int}> $records
+     * @param array<array-key, array{token: string, expires_at: ?int}> $records
      *
-     * @return array<string, array{token: string, expires_at: ?int}>
+     * @return array<array-key, array{token: string, expires_at: ?int}>
      */
     private static function pruneExpired(array $records, int $now): array
     {
