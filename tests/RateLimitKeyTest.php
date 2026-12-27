@@ -22,6 +22,7 @@ use Milpa\WebSecurity\RateLimitStoreInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -133,6 +134,50 @@ final class RateLimitKeyTest extends TestCase
         }
 
         self::assertSame([200, 200, 200, 200, 429, 429], $statuses);
+    }
+
+    #[TestWith(['user-42'])]
+    #[TestWith(['42'])]
+    #[TestWith(['0'])]
+    #[TestWith(['-7'])]
+    #[TestWith(['007'])]
+    public function testAKeyCountsTheSameInTheFileAsInMemory(string $key): void
+    {
+        $memory = new InMemoryRateLimitStore();
+        foreach ([0, 0, 59, 60, 61, 120] as $elapsed) {
+            $now = self::NOW + $elapsed;
+            self::assertEquals($memory->hit($key, 60, $now), (new FileRateLimitStore($this->file))->hit($key, 60, $now));
+        }
+    }
+
+    public function testNumericKeysKeepTheirOwnCountsAndResetOneAtATime(): void
+    {
+        $hit = fn (string $key): int => (new FileRateLimitStore($this->file))->hit($key, 60, self::NOW)->count;
+
+        self::assertSame([1, 1, 2, 2], array_map($hit, ['0', '1', '0', '1']));
+        self::assertStringStartsWith('{', (string) file_get_contents($this->file), 'Keys 0 and 1 alone must not turn the map into a list.');
+        self::assertSame([1, 2], array_map($hit, ['42', '42']));
+
+        (new FileRateLimitStore($this->file))->reset('42');
+        self::assertSame([3, 3, 1], array_map($hit, ['0', '1', '42']));
+    }
+
+    public function testAStoreAnEarlierVersionLeftAsAListKeepsItsCount(): void
+    {
+        file_put_contents($this->file, json_encode([['count' => 2, 'reset_at' => self::NOW + 60]], \JSON_THROW_ON_ERROR));
+
+        self::assertSame(3, (new FileRateLimitStore($this->file))->hit('0', 60, self::NOW)->count);
+    }
+
+    public function testALimitByNumericUserIdIsEnforcedAcrossProcesses(): void
+    {
+        $statuses = [];
+        foreach (['/a', '/b', '/c'] as $path) {
+            $limiter = self::limiter(new FileRateLimitStore($this->file), static fn (ServerRequestInterface $request): string => '42');
+            $statuses[] = self::send($limiter, self::request('10.0.0.1', $path))->getStatusCode();
+        }
+
+        self::assertSame([200, 200, 429], $statuses);
     }
 
     private static function limiter(RateLimitStoreInterface $store, ?\Closure $key = null, ?PathMatcher $matcher = null, int $limit = 2): RateLimitMiddleware
