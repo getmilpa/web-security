@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/getmilpa/web-security/compare/v0.4.0...v0.4.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **session:** let a form served over http on loopback keep its session ([#20](https://github.com/getmilpa/web-security/issues/20)) ([3f5c70a](https://github.com/getmilpa/web-security/commit/3f5c70afd9b1bab9618995c241de77eea749ce10))
+
 ## [0.4.0](https://github.com/getmilpa/web-security/compare/v0.3.0...v0.4.0) (2026-12-27)
 
 
