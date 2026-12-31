@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/getmilpa/web-security/compare/v0.4.1...v0.4.2) (2026-12-31)
+
+
+### Documentation
+
+* **rate-limit:** document `FileRateLimitStore` for cross-request HTTP servers ([#23](https://github.com/getmilpa/web-security/pull/23)) ([7508e25](https://github.com/getmilpa/web-security/commit/7508e25676f360ecb70bbc3b6dbbfaca37b808a7))
+
 ## [0.4.1](https://github.com/getmilpa/web-security/compare/v0.4.0...v0.4.1) (2026-12-27)
 
 
