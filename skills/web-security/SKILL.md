@@ -11,7 +11,15 @@ description: Compose PSR-15 CSRF protection, hardened session cookies, and injec
 
 1. Define an explicit `Milpa\WebSecurity\PathMatcher(onlyPrefixes: ['/<prefix>'], excludePaths: ['/<stateless>'])`. An entry is the path the route declares, `{placeholders}` included, and covers what is below it.
 2. Attach `CsrfMiddleware` (with a `CsrfTokenStoreInterface`), `SessionHardeningMiddleware` (with `SessionCookiePolicy`), and `RateLimitMiddleware` (with a `RateLimitStoreInterface`).
-3. On safe requests to opted-in stateful routes, render `$request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE)` into HTML forms or send it via `X-CSRF-Token`.
+3. Give each limiter a store that outlives the request:
+
+   ```php
+   new RateLimitMiddleware(new FileRateLimitStore($root . '/var/rate-limit/login.json'), $responseFactory, limit: 5, windowSeconds: 60);
+   ```
+
+   `FileRateLimitStore` is the store for an HTTP server (PHP-FPM, CGI, PHP's built-in server): it counts in a local file the server can write, and creates its directory. One file per limiter: two that share a store add up each other's requests. `InMemoryRateLimitStore` counts only as long as its instance lives, so use it in unit tests or in a single process that stays alive. Under those servers each request starts from zero and `429` never comes.
+4. Declare the limiter before the middleware that authenticates or validates a signature when `429` must answer first. A Milpa app runs middlewares in declaration order, and requests refused before reaching the limiter are never counted.
+5. On safe requests to opted-in stateful routes, render `$request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE)` into HTML forms or send it via `X-CSRF-Token`.
 
 ## Invariants
 
