@@ -33,8 +33,8 @@ php bin/coa capabilities:enable web-security --sign
 
 ```php
 use Milpa\WebSecurity\CsrfMiddleware;
+use Milpa\WebSecurity\FileRateLimitStore;
 use Milpa\WebSecurity\InMemoryCsrfTokenStore;
-use Milpa\WebSecurity\InMemoryRateLimitStore;
 use Milpa\WebSecurity\PathMatcher;
 use Milpa\WebSecurity\RateLimitMiddleware;
 use Milpa\WebSecurity\SessionCookiePolicy;
@@ -44,8 +44,10 @@ $webRoutes = new PathMatcher(onlyPrefixes: ['/<web-prefix>'], excludePaths: ['/<
 
 $csrf = new CsrfMiddleware(new InMemoryCsrfTokenStore(), $responseFactory, matcher: $webRoutes);
 $session = new SessionHardeningMiddleware(new SessionCookiePolicy(), matcher: $webRoutes);
-$rateLimit = new RateLimitMiddleware(new InMemoryRateLimitStore(), $responseFactory, limit: 60, windowSeconds: 60, matcher: $webRoutes);
+$rateLimit = new RateLimitMiddleware(new FileRateLimitStore($root . '/var/rate-limit/web.json'), $responseFactory, limit: 60, windowSeconds: 60, matcher: $webRoutes);
 ```
+
+`FileRateLimitStore` keeps the count in a local file the web server can write, so it survives from one request to the next under PHP-FPM, CGI and PHP's built-in server. `InMemoryRateLimitStore` forgets it when the request ends: use it in unit tests, or in a single process that stays alive and keeps the same instance. Under those servers it never reaches the limit.
 
 Stateless endpoints outside `$webRoutes` pass through with **`0` `Set-Cookie` headers**, **`0` CSRF tokens**, and **`0` rate-limit store writes**.
 
@@ -90,6 +92,10 @@ $login = new RateLimitMiddleware(
 
 Up to 0.2.2, the default was one count per address **and path**. Raise `limit` if it was sized for a single page, or pass `byIpAndPath()` to keep the earlier behavior.
 
+### What the limiter runs before
+
+A Milpa app runs middlewares in the order they are declared, the first one outermost. A limiter counts only the requests that reach it: when `429` has to answer before a token is checked or a signature is validated, declare it **before** the middleware that does that. Declared after, the requests that middleware refuses are never counted, and a caller can go on guessing without limit.
+
 ## Public API
 
 | Class or Interface | Role |
@@ -100,7 +106,9 @@ Up to 0.2.2, the default was one count per address **and path**. Raise `limit` i
 | `Milpa\WebSecurity\SessionCookiePolicy` | Immutable cookie spec enforcing `__Host-`, `Secure`, `HttpOnly`, and `SameSite`, with an opt-in for plain `http` on this machine |
 | `Milpa\WebSecurity\SessionHardeningMiddleware` | Emits hardened `Set-Cookie` and cache/frame headers on opted-in stateful routes |
 | `Milpa\WebSecurity\RateLimitMiddleware` | Injected-store PSR-15 rate limiter, by client address unless told otherwise (`429` with `Retry-After` and `X-RateLimit-*`) |
-| `Milpa\WebSecurity\RateLimitStoreInterface` | Counter backend port (`InMemoryRateLimitStore` and `RateLimitState` built in) |
+| `Milpa\WebSecurity\RateLimitStoreInterface` | Counter backend port: `hit()` answers a `RateLimitState` |
+| `Milpa\WebSecurity\FileRateLimitStore` | Counter kept in a local file, shared by the requests and workers of one machine: the store for an HTTP server. One file per limiter |
+| `Milpa\WebSecurity\InMemoryRateLimitStore` | Counter that lives as long as its instance: unit tests, or one process that stays alive |
 
 ## License
 
