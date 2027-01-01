@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3](https://github.com/getmilpa/web-security/compare/v0.4.2...v0.4.3) (2027-01-01)
+
+
+### Documentation
+
+* **web-security:** show how to attach HTTP middleware ([#25](https://github.com/getmilpa/web-security/pull/25)) ([69be89e](https://github.com/getmilpa/web-security/commit/69be89e40c6af63cf7757a03b8ae2fcb258586fb))
+
 ## [0.4.2](https://github.com/getmilpa/web-security/compare/v0.4.1...v0.4.2) (2026-12-31)
 
 
