@@ -47,6 +47,8 @@ $session = new SessionHardeningMiddleware(new SessionCookiePolicy(), matcher: $w
 $rateLimit = new RateLimitMiddleware(new FileRateLimitStore($root . '/var/rate-limit/web.json'), $responseFactory, limit: 60, windowSeconds: 60, matcher: $webRoutes);
 ```
 
+Attach these instances [to individual routes or the global HTTP pipeline](skills/web-security/SKILL.md#http-middleware-wiring). Registering them in the container alone does not run them.
+
 `FileRateLimitStore` keeps the count in a local file the web server can write, so it survives from one request to the next under PHP-FPM, CGI and PHP's built-in server. `InMemoryRateLimitStore` forgets it when the request ends: use it in unit tests, or in a single process that stays alive and keeps the same instance. Under those servers it never reaches the limit.
 
 Stateless endpoints outside `$webRoutes` pass through with **`0` `Set-Cookie` headers**, **`0` CSRF tokens**, and **`0` rate-limit store writes**.
